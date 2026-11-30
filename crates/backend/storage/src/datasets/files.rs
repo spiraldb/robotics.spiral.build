@@ -111,7 +111,7 @@ impl McapSourceBlob {
 
     fn field(name: &str) -> Field {
         Field::new(name, DataType::Struct(Self::fields()), true)
-            .with_metadata([(EXTENSION_TYPE_NAME_KEY.to_owned(), "spql.Blob".to_owned())].into())
+            .with_metadata([(EXTENSION_TYPE_NAME_KEY.to_owned(), "spql.Blob".to_owned())])
     }
 
     /// One Blob holding `bytes`, whose SHA-256 is `sha256`.
