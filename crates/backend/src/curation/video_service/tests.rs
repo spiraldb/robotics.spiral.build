@@ -118,7 +118,7 @@ impl MockService {
         let batches = reader.collect::<Result<Vec<_>, _>>().unwrap();
         assert_eq!(batches.len(), 1, "one record batch");
         let metadata = schema.metadata();
-        *service.metadata.lock().unwrap() = metadata.clone();
+        *service.metadata.lock().unwrap() = metadata.into();
         assert_eq!(
             (metadata["codec"].as_str(), metadata["framing"].as_str()),
             ("h264", "annex_b")

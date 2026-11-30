@@ -333,12 +333,7 @@ impl StreamShape {
         let time = Field::new("log_time_ns", DataType::Int64, false);
         Arc::new(match self {
             Self::Camera => Schema::new(vec![time, Field::new("payload", DataType::Binary, false)])
-                .with_metadata(
-                    [("codec", "h264"), ("framing", "annex_b")]
-                        .into_iter()
-                        .map(|(key, value)| (key.to_owned(), value.to_owned()))
-                        .collect(),
-                ),
+                .with_metadata([("codec", "h264"), ("framing", "annex_b")]),
             Self::Values(count) => Schema::new(
                 std::iter::once(time)
                     .chain(
