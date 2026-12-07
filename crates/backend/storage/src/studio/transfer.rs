@@ -3,8 +3,9 @@ use super::{
     StudioProject, curations, dataset_joint_roles, dataset_robots, published_models, training_runs,
 };
 use sea_orm::{
-    ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
-    DatabaseTransaction, DbBackend, EntityTrait, IntoActiveModel, Statement, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
+    DatabaseTransaction, DbBackend, EntityTrait, IntoActiveModel, QueryFilter, Statement,
+    TransactionTrait,
 };
 use tempfile::NamedTempFile;
 
@@ -16,19 +17,46 @@ pub(crate) struct StudioSnapshot {
 impl StudioSnapshot {
     pub(crate) async fn capture(project: &StudioProject) -> Result<Self, String> {
         let file = NamedTempFile::new().map_err(|error| error.to_string())?;
-        let destination =
-            url::Url::from_file_path(file.path()).map_err(|_| "invalid snapshot path")?;
-        // VACUUM INTO takes a consistent native snapshot, including committed WAL data.
-        project
-            .connection()
-            .await?
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                "VACUUM INTO ?",
-                [format!("{destination}?mode=rwc").into()],
-            ))
-            .await
-            .map_err(|error| error.to_string())?;
+        let source = project.connection().await?;
+        if source.get_database_backend() == DbBackend::Postgres {
+            let store = super::StudioStore::at(file.path().to_owned());
+            let target = store.connection().await?;
+            // All five tables come from one consistent PostgreSQL snapshot.
+            let transaction = source
+                .begin_with_config(
+                    Some(sea_orm::IsolationLevel::RepeatableRead),
+                    Some(sea_orm::AccessMode::ReadOnly),
+                )
+                .await
+                .map_err(|error| error.to_string())?;
+            ProjectRecords::new(&transaction, target, project.key(), project.key())
+                .copy()
+                .await?;
+            transaction
+                .commit()
+                .await
+                .map_err(|error| error.to_string())?;
+            // Closing checkpoints SQLite's WAL before the portable file is opened.
+            target
+                .clone()
+                .close()
+                .await
+                .map_err(|error| error.to_string())?;
+        } else {
+            let destination =
+                url::Url::from_file_path(file.path()).map_err(|_| "invalid snapshot path")?;
+            // VACUUM INTO takes a consistent native snapshot, including committed WAL data.
+            project
+                .connection()
+                .await?
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "VACUUM INTO ?",
+                    [format!("{destination}?mode=rwc").into()],
+                ))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         let database = Self::connect(&file, false).await?;
         let snapshot = Self { file, database };
         snapshot
@@ -93,15 +121,16 @@ impl StudioSnapshot {
         Ok(snapshot)
     }
 
-    pub(crate) async fn open(bytes: &[u8], project: &StudioProject) -> Result<Self, String> {
+    pub(crate) async fn open(bytes: &[u8], _project: &StudioProject) -> Result<Self, String> {
         use std::io::Write;
         let mut file = NamedTempFile::new().map_err(|error| error.to_string())?;
         file.write_all(bytes).map_err(|error| error.to_string())?;
         let database = Self::connect(&file, true).await?;
         let snapshot = Self { file, database };
         // Never execute schema or migration scripts from an uploaded database.
+        let expected = super::StudioStore::in_memory_schema();
         if Self::schema(&snapshot.database).await?
-            != Self::schema(project.connection().await?).await?
+            != Self::schema(expected.connection().await?).await?
         {
             return Err("Studio snapshot uses an unsupported SQLite schema".into());
         }
@@ -252,62 +281,64 @@ impl StudioSnapshot {
         // The restore replaces every dataset, and with it the answers the
         // project's published views read.
         project.delete_records(&transaction).await?;
-        for mut row in dataset_robots::Entity::find()
-            .all(&self.database)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            row.project = project.key().to_owned();
-            row.into_active_model()
-                .insert(&transaction)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        for mut row in dataset_joint_roles::Entity::find()
-            .all(&self.database)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            row.project = project.key().to_owned();
-            row.into_active_model()
-                .insert(&transaction)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        for mut row in curations::Entity::find()
-            .all(&self.database)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            row.project = project.key().to_owned();
-            row.into_active_model()
-                .insert(&transaction)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        for mut row in training_runs::Entity::find()
-            .all(&self.database)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            row.project = project.key().to_owned();
-            row.into_active_model()
-                .insert(&transaction)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
-        for mut row in published_models::Entity::find()
-            .all(&self.database)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            row.project = project.key().to_owned();
-            row.into_active_model()
-                .insert(&transaction)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
+        ProjectRecords::new(&self.database, &transaction, "", project.key())
+            .copy()
+            .await?;
         Ok(transaction)
+    }
+}
+
+/// Copies only the five portable record types, never credentials or server-local state.
+struct ProjectRecords<'a, S, T> {
+    source: &'a S,
+    target: &'a T,
+    source_key: &'a str,
+    target_key: &'a str,
+}
+
+impl<'a, S: ConnectionTrait, T: ConnectionTrait> ProjectRecords<'a, S, T> {
+    fn new(source: &'a S, target: &'a T, source_key: &'a str, target_key: &'a str) -> Self {
+        Self {
+            source,
+            target,
+            source_key,
+            target_key,
+        }
+    }
+
+    async fn copy(&self) -> Result<(), String> {
+        self.copy_table::<dataset_robots::Entity>(dataset_robots::Column::Project)
+            .await?;
+        self.copy_table::<dataset_joint_roles::Entity>(dataset_joint_roles::Column::Project)
+            .await?;
+        self.copy_table::<curations::Entity>(curations::Column::Project)
+            .await?;
+        self.copy_table::<training_runs::Entity>(training_runs::Column::Project)
+            .await?;
+        self.copy_table::<published_models::Entity>(published_models::Column::Project)
+            .await
+    }
+
+    async fn copy_table<E>(&self, project: E::Column) -> Result<(), String>
+    where
+        E: EntityTrait,
+        E::Model: IntoActiveModel<E::ActiveModel>,
+        E::ActiveModel: ActiveModelTrait<Entity = E> + Send,
+    {
+        for row in E::find()
+            .filter(project.eq(self.source_key))
+            .all(self.source)
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            let mut active = row.into_active_model();
+            active.set(project, self.target_key.into());
+            active
+                .insert(self.target)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 }
 

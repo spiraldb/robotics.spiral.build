@@ -106,3 +106,16 @@ impl MigrationTrait for SqlMigration {
         ))
     }
 }
+
+/// PostgreSQL starts at the current schema; SQLite retains its historical migrations.
+pub(super) struct PostgresMigrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for PostgresMigrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(SqlMigration::new(
+            "m20261203_000001_postgres",
+            include_str!("m20261203_000001_postgres.sql"),
+        ))]
+    }
+}

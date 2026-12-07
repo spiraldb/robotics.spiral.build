@@ -1,8 +1,8 @@
-# Studio state in SQLite
+# Studio state in SQLite and PostgreSQL
 
 The backend owns two persistence boundaries:
 
-- **SQLite / SeaORM:** each browser's Spiral session (its application OAuth tokens and
+- **SQLite locally, PostgreSQL when hosted / SeaORM:** each browser's Spiral session (its application OAuth tokens and
   chosen workspace), the workspaces and their robot connector tokens, the
   episodes those connectors uploaded until a browser stores them, each dataset's
   robot model and joint roles, saved
@@ -19,6 +19,22 @@ Robot documents and calibration are not Studio state: the robot connector that
 drives the arms saves them, in its own data directory.
 
 ## Location and lifetime
+
+`SPIRAL_ROBOTICS_DATABASE_URL` selects PostgreSQL and takes precedence over the
+SQLite path. Hosted deployments read it from Secret Manager and connect through
+the Cloud SQL Unix socket. Credentials are never logged. PostgreSQL has its own
+baseline migration; local SQLite databases keep their existing migration history.
+A transaction-level PostgreSQL advisory lock serializes schema changes when
+revisions start concurrently. Both backends retain conditional curation updates
+and foreign-key cascades. PostgreSQL uses an ICU case-insensitive collation for
+published names; unlike SQLite's ASCII `NOCASE`, it also compares Unicode case
+variants as equal. Imports reject colliding names rather than discarding rows.
+
+For the one-time whole-server transfer, use `studio-migrate-postgres` on an offline
+SQLite backup and an empty PostgreSQL database. It copies every state table,
+including sessions and pending upload bytes, in one destination transaction and
+refuses a nonempty destination. See [the cutover procedure](../deploy/cloud-run/README.md).
+
 
 The default database is `.studio/studio.sqlite3` in the repository used to build
 the backend. The entire `.studio/` directory is Git-ignored, including SQLite's
@@ -101,7 +117,9 @@ Version **6** `.spiral-project` bundles are ZIP archives containing:
   The export removes Spiral sessions, workspaces, waiting episodes, published curation views
   (a bundle carries no model answers for them to read), and other projects,
   then vacuums again to remove their deleted bytes. Project keys are neutralized so
-  the snapshot can be restored into another project.
+  the snapshot can be restored into another project. On PostgreSQL, export reads the
+five portable record tables in one repeatable-read transaction and writes them
+into a fresh SQLite snapshot; sessions and connector credentials are never copied.
 - `manifest.json`: `{"format":"spiral-robotics-project","format_version":6,
   "schema_version":<Spiral schema>,"mcap_datasets":[…]}`; unknown fields are
   refused.
@@ -125,8 +143,9 @@ The archive and its total uncompressed contents are limited to 256 MiB, of
 which a pinned file takes only its URI; Arrow decoding has additional
 allocation bounds.
 
-Import validates the bundle and stages local replacements, including constraint
-checks, in a SQLite transaction before mutating Spiral. One Spiral transaction
+Import validates the bundle against a freshly migrated SQLite schema and stages
+replacements in the selected backend, including constraint
+checks, in a database transaction before mutating Spiral. One Spiral transaction
 then drops every table of the project's MCAP datasets and writes each dataset
 the manifest names again from the bundle's files, decoding them as any MCAP
 import does ([datasets](datasets.md#writing)); a dataset without files is

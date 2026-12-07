@@ -32,7 +32,7 @@ const DEFAULT_PUBLIC_URL: &str = "http://localhost:3000";
 #[command(
     version,
     about = "Curate and train on robot datasets in SpiralDB from a browser",
-    long_about = "Serves the Spiral Robotics Studio web UI, stores Studio state in local SQLite and datasets in SpiralDB. Robot arms are driven by the robot connector, which links itself to Studio with its workspace's token."
+    long_about = "Serves the Spiral Robotics Studio web UI, stores Studio state in SQLite or PostgreSQL and datasets in SpiralDB. Robot arms are driven by the robot connector, which links itself to Studio with its workspace's token."
 )]
 struct StudioServerArguments {
     /// Address the web UI is served on.
@@ -175,7 +175,7 @@ impl ServerStartup {
         )
         .map_err(std::io::Error::other)?;
         let factory = crate::projects::ProjectFactory::new(
-            crate::projects::ProjectDataAccess::new(studio, keys.clone()),
+            crate::projects::ProjectDataAccess::new(studio.clone(), keys.clone()),
         );
         let projects = crate::projects::ProjectRegistry::new(factory, endpoints);
         let state = StudioContext::new(projects, Arc::new(sessions), keys);
@@ -187,6 +187,11 @@ impl ServerStartup {
                 super::routes::StudioApi::router(state.clone()),
                 crate::account::sign_in::BrowserSignIn::routes().with_state(state.clone()),
             )
+            .merge(
+                axum::Router::new()
+                    .route("/healthz", axum::routing::get(Self::health))
+                    .with_state(studio),
+            )
             .layer(tower_http::trace::TraceLayer::new_for_http());
         Ok(BoundServer {
             listener,
@@ -194,6 +199,18 @@ impl ServerStartup {
             app,
             state,
         })
+    }
+
+    async fn health(
+        axum::extract::State(studio): axum::extract::State<StudioStore>,
+    ) -> axum::http::StatusCode {
+        match studio.check_connection().await {
+            Ok(()) => axum::http::StatusCode::OK,
+            Err(error) => {
+                tracing::error!(%error, "Studio database health check failed");
+                axum::http::StatusCode::SERVICE_UNAVAILABLE
+            }
+        }
     }
 
     /// DX sets the public path during development; a distributed server keeps
@@ -257,7 +274,7 @@ impl BoundServer {
     }
 }
 
-/// Notify every shutdown waiter on the first Ctrl+C and make the second press
+/// Notify every shutdown waiter on SIGTERM or the first Ctrl+C, and make the second press
 /// an unconditional escape hatch. Once Tokio installs its signal handler the
 /// operating system's default second-press behavior no longer applies, so it
 /// has to be restored explicitly.
@@ -265,8 +282,29 @@ struct ShutdownSignal;
 
 impl ShutdownSignal {
     async fn listen(shutdown: tokio::sync::watch::Sender<bool>) {
+        #[cfg(unix)]
+        {
+            let mut terminate =
+                match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                    Ok(signal) => signal,
+                    Err(error) => {
+                        tracing::error!(%error, "could not listen for SIGTERM");
+                        let _ = shutdown.send(true);
+                        return;
+                    }
+                };
+            tokio::select! {
+                result = tokio::signal::ctrl_c() => {
+                    if let Err(error) = result {
+                        tracing::warn!(%error, "could not listen for Ctrl+C");
+                    }
+                }
+                _ = terminate.recv() => {}
+            }
+        }
+        #[cfg(not(unix))]
         if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::warn!("could not listen for Ctrl+C: {error}");
+            tracing::warn!(%error, "could not listen for Ctrl+C");
         }
         eprintln!("shutdown requested; press Ctrl+C again to force exit");
         let _ = shutdown.send(true);
