@@ -1,0 +1,121 @@
+name: Deploy
+
+# GitHub pushes each passing main build to Cloud Run. The server never polls a registry.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Explicit first deployment or ordinary release
+        type: choice
+        options: [release, bootstrap]
+        default: release
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: robotics-cloud-run
+  cancel-in-progress: false
+
+env:
+  IMAGE: us-east4-docker.pkg.dev/spiraldb-robotics/robotics/studio
+  GCP_PROJECT: spiraldb-robotics
+  GCP_REGION: us-east4
+  GCP_CLOUD_RUN_SERVICE: spiral-robotics-studio
+
+jobs:
+  deploy:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    environment: gcp
+    name: Deploy
+    # A RunsOn runner, as SpiralDB's own release builds use: the data-plane
+    # runtime, the server and the web interface compile at once. Its S3 cache
+    # keeps the Nix store between releases.
+    runs-on: runs-on=${{ github.run_id }}-${{ github.run_attempt }}-studio-image/family=c8a+m7a/cpu=32/image=ubuntu24-full-x64/extras=s3-cache/volume=150gb:gp3
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      # Sends `actions/cache` to RunsOn's S3 bucket, beside the runner.
+      - uses: runs-on/action@17b59092eb37ebfdbb034460892887c09100eaa3 # v2.5.0
+
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select the newest main commit with passing CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=
+          depth=-1
+          for candidate in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=30" --jq '.workflow_runs[].head_sha' | sort -u); do
+            git merge-base --is-ancestor "$candidate" origin/main || continue
+            count=$(git rev-list --count "$candidate")
+            if (( count > depth )); then sha=$candidate; depth=$count; fi
+          done
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          git checkout --detach "$sha"
+          printf 'RELEASE_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      # The Nix store a build with the same flake and manifests left, or else
+      # the newest one: the data-plane runtime, the toolchains and crane's
+      # dependency builds come from it unless their inputs changed.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: studio-image-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'Cargo.lock', '**/Cargo.toml') }}
+          restore-prefixes-first-match: studio-image-${{ runner.arch }}-
+
+      # The published SDK verifies its public native archive and exports
+      # SPIRAL_NATIVE_DIR to later steps.
+      - name: Install the Spiral SDK's native runtime
+        run: nix develop .#ci --command scripts/setup-spiral-sdk.sh
+
+      # The result is a script that streams the image as a Docker archive.
+      # --impure lets the build read the libspiral archive's directory.
+      - name: Build the image
+        run: nix build --impure .#hosted-image --out-link hosted-image
+
+      # Signed in after the build, so the token is fresh for the push.
+      - id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          token_format: access_token
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Publish the immutable image
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/containers-auth.json
+        run: |
+          set -euo pipefail
+          skopeo() { nix run --inputs-from . nixpkgs#skopeo -- "$@"; }
+          skopeo login --username oauth2accesstoken --password-stdin "${IMAGE%%/*}" <<< "$ACCESS_TOKEN"
+          ./hosted-image | skopeo --insecure-policy copy docker-archive:/dev/stdin "docker://$IMAGE:$RELEASE_SHA"
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://$IMAGE:$RELEASE_SHA")
+          printf 'RELEASE_IMAGE=%s@%s\n' "$IMAGE" "$digest" >> "$GITHUB_ENV"
+
+      - name: Deploy and verify the Cloud Run revision
+        env:
+          RELEASE_MODE: ${{ inputs.mode || 'release' }}
+          GCP_RUNTIME_SERVICE_ACCOUNT: ${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
+          GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}
+        run: bash deploy/cloud-run/release.sh "$RELEASE_MODE"

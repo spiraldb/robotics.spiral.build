@@ -25,8 +25,8 @@ unreachable_pub = "deny"
 [workspace.dependencies]
 # Spiral's published SDK and DataFusion integration share a release and native
 # libspiral archive, which scripts/setup-spiral-sdk.sh installs.
-spiral-sdk = { version = "=0.1.30", default-features = false, features = ["embedded"] }
-spiral-datafusion = { version = "=0.1.30", features = ["sql"] }
+spiral-sdk = { version = "=0.1.32", default-features = false, features = ["embedded"] }
+spiral-datafusion = { version = "=0.1.32", features = ["sql"] }
 datafusion = { version = "56", default-features = false }
 base64 = "0.22"
 spiral-robotics-common = { path = "crates/common" }

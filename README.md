@@ -113,11 +113,13 @@ The Cargo profile's `debug = 0` does not disable DX's separate bundling option.
 
 ### Hosted
 
-Studio runs at `robotics.spiral.build` on one Compute Engine VM, defined by
-`robotics.tf` and `config/robotics-studio/` in `spiraldb/infra`. A Cloudflare
-Tunnel carries its traffic, and Studio's own Spiral sign-in gates every API
-request. Each release, a pushed `v*` tag, publishes its Linux image, the flake's
-`hosted-image`, through `.github/workflows/hosted-image.yml`.
+The hosted deployment targets Cloud Run in `spiraldb-robotics`. After CI passes
+on `main`, `.github/workflows/deploy.yml` builds the Nix `hosted-image`, publishes
+its immutable digest, checks a candidate revision, and switches traffic. The
+server never polls for newer images. Hosted Studio state uses Cloud SQL
+PostgreSQL; local launches retain SQLite. The VM remains the production origin
+until the fresh-database launch and domain cutover in
+[Cloud Run deployment](deploy/cloud-run/README.md) are complete.
 
 Interface primitives (buttons, fields, facts, disclosures, trees, notices)
 live in `crates/ui` as `spiral-robotics-ui`, with their stylesheet; the

@@ -17,6 +17,18 @@ jobs:
     # builds outgrow a GitHub runner's disk.
     runs-on: runs-on=${{ github.run_id }}-${{ github.run_attempt }}-studio-ci/family=c8a+m7a/cpu=16/image=ubuntu24-full-x64/volume=150gb:gp3
     timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: robotics
+          POSTGRES_PASSWORD: robotics-test
+          POSTGRES_DB: robotics
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U robotics -d robotics"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       CI_RUST_PACKAGES: >-
         -p spiral-robotics-common
@@ -40,6 +52,9 @@ jobs:
 
       - name: Lint workflow
         run: nix develop .#ci --command actionlint
+
+      - name: Test Cloud Run traffic promotion
+        run: python3 deploy/cloud-run/test_release.py
 
       - name: Validate flake
         run: nix flake check --all-systems --show-trace
@@ -73,6 +88,13 @@ jobs:
           read -r -a package_args <<< "$CI_RUST_PACKAGES"
           nix develop .#ci --command cargo test "${package_args[@]}" \
             --no-fail-fast --locked
+
+      - name: Test PostgreSQL migration and project transfer
+        env:
+          ROBOTICS_TEST_POSTGRES_URL: postgres://robotics:robotics-test@localhost:5432/robotics
+        run: >-
+          nix develop .#ci --command cargo test -p spiral-robotics-storage --lib --locked
+          postgres_import_preserves_state_and_portable_snapshots -- --ignored
 
       - name: Check Python source
         run: |

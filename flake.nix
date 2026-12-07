@@ -160,7 +160,8 @@
               cp -r bundle/public "$out"
             '';
           };
-          # Studio as a Linux server for the hosted VM. The `studio` user owns
+          # Studio as a Linux server. Cloud Run selects PostgreSQL through
+          # SPIRAL_ROBOTICS_DATABASE_URL. For local containers, the `studio` user owns
           # HOME, the one volume: Studio's SQLite state and the Spiral sign-in
           # (under ~/.config).
           studioHome = "/var/lib/spiral-robotics";
@@ -209,8 +210,8 @@
               ];
               Volumes.${studioHome} = { };
               ExposedPorts."8080/tcp" = { };
-              # Studio drains and stops its running work on Ctrl+C.
-              StopSignal = "SIGINT";
+              # Cloud Run sends SIGTERM; local Ctrl+C also drains running work.
+              StopSignal = "SIGTERM";
               Labels = {
                 "org.opencontainers.image.revision" = self.rev or self.dirtyRev;
                 "com.spiraldb.sdk.version" = spiralSdkVersion;

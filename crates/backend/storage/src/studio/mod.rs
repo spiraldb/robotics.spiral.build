@@ -1,10 +1,11 @@
-//! SQLite owns Studio state. Spiral connections never participate in local CRUD.
+//! SQLite or PostgreSQL owns Studio state. Spiral connections never participate in local CRUD.
 
 // SeaORM's derives require public fields/types; entities stay private to storage.
 #[allow(unreachable_pub)]
 pub(crate) mod curated_views;
 #[allow(unreachable_pub)]
 pub(crate) mod curations;
+mod import;
 mod migrations;
 #[allow(unreachable_pub)]
 pub(crate) mod published_models;
@@ -39,21 +40,43 @@ pub struct StudioStore {
 }
 
 struct StudioDatabase {
-    path: Option<PathBuf>,
+    location: DatabaseLocation,
     connection: OnceCell<DatabaseConnection>,
+}
+
+enum DatabaseLocation {
+    Sqlite(Option<PathBuf>),
+    Postgres(String),
 }
 
 impl StudioStore {
     pub fn at(path: PathBuf) -> Self {
         Self {
             inner: Arc::new(StudioDatabase {
-                path: Some(path),
+                location: DatabaseLocation::Sqlite(Some(path)),
                 connection: OnceCell::new(),
             }),
         }
     }
 
+    pub fn postgres(url: String) -> Result<Self, String> {
+        let parsed = url::Url::parse(&url).map_err(|_| "Invalid Studio PostgreSQL URL")?;
+        if !matches!(parsed.scheme(), "postgres" | "postgresql") {
+            return Err("Studio database URL must use postgres or postgresql".into());
+        }
+        Ok(Self {
+            inner: Arc::new(StudioDatabase {
+                location: DatabaseLocation::Postgres(url),
+                connection: OnceCell::new(),
+            }),
+        })
+    }
+
     pub fn open_default() -> Result<Self, String> {
+        if let Ok(url) = std::env::var("SPIRAL_ROBOTICS_DATABASE_URL") {
+            tracing::info!("Studio PostgreSQL database");
+            return Self::postgres(url);
+        }
         let path = match std::env::var_os("SPIRAL_ROBOTICS_STUDIO_DB") {
             Some(path) => PathBuf::from(path),
             // Resolve against the source repository, independent of the launch
@@ -71,17 +94,32 @@ impl StudioStore {
     }
 
     pub fn path(&self) -> Option<&Path> {
-        self.inner.path.as_deref()
+        match &self.inner.location {
+            DatabaseLocation::Sqlite(path) => path.as_deref(),
+            DatabaseLocation::Postgres(_) => None,
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn in_memory() -> Self {
+        Self::in_memory_schema()
+    }
+
+    fn in_memory_schema() -> Self {
         Self {
             inner: Arc::new(StudioDatabase {
-                path: None,
+                location: DatabaseLocation::Sqlite(None),
                 connection: OnceCell::new(),
             }),
         }
+    }
+
+    pub async fn check_connection(&self) -> Result<(), String> {
+        self.connection()
+            .await?
+            .ping()
+            .await
+            .map_err(|error| error.to_string())
     }
 
     pub async fn initialize(&self) -> Result<(), String> {
@@ -92,36 +130,40 @@ impl StudioStore {
         self.inner
             .connection
             .get_or_try_init(|| async {
-                let mut options = if let Some(path) = &self.inner.path {
-                    let path = std::path::absolute(path).map_err(|error| error.to_string())?;
-                    let parent = path.parent().ok_or("Studio database path has no parent")?;
-                    let mut directory = std::fs::DirBuilder::new();
-                    directory.recursive(true);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::DirBuilderExt;
-                        directory.mode(0o700);
+                let mut options = match &self.inner.location {
+                    DatabaseLocation::Sqlite(Some(path)) => {
+                        let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+                        let parent = path.parent().ok_or("Studio database path has no parent")?;
+                        let mut directory = std::fs::DirBuilder::new();
+                        directory.recursive(true);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::DirBuilderExt;
+                            directory.mode(0o700);
+                        }
+                        directory
+                            .create(parent)
+                            .map_err(|error| error.to_string())?;
+                        let mut file = std::fs::OpenOptions::new();
+                        file.write(true).create(true).truncate(false);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::OpenOptionsExt;
+                            file.mode(0o600);
+                        }
+                        file.open(&path)
+                            .map_err(|error| format!("opening {}: {error}", path.display()))?;
+                        let url = url::Url::from_file_path(&path)
+                            .map_err(|_| "invalid Studio database path")?;
+                        ConnectOptions::new(format!("sqlite://{}?mode=rwc", &url.as_str()[7..]))
                     }
-                    directory
-                        .create(parent)
-                        .map_err(|error| error.to_string())?;
-                    let mut file = std::fs::OpenOptions::new();
-                    file.write(true).create(true).truncate(false);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::OpenOptionsExt;
-                        file.mode(0o600);
+                    DatabaseLocation::Sqlite(None) => {
+                        let mut options = ConnectOptions::new("sqlite::memory:");
+                        // An in-memory test database belongs to exactly one connection.
+                        options.max_connections(1);
+                        options
                     }
-                    file.open(&path)
-                        .map_err(|error| format!("opening {}: {error}", path.display()))?;
-                    let url = url::Url::from_file_path(&path)
-                        .map_err(|_| "invalid Studio database path")?;
-                    ConnectOptions::new(format!("sqlite://{}?mode=rwc", &url.as_str()[7..]))
-                } else {
-                    let mut options = ConnectOptions::new("sqlite::memory:");
-                    // An in-memory test database belongs to exactly one connection.
-                    options.max_connections(1);
-                    options
+                    DatabaseLocation::Postgres(url) => ConnectOptions::new(url.clone()),
                 };
                 options.sqlx_logging(false).map_sqlx_sqlite_opts(|options| {
                     options
@@ -136,14 +178,32 @@ impl StudioStore {
                 // SQLite migrations and their journal are committed together. SeaORM
                 // otherwise only automatically wraps PostgreSQL migrations.
                 let transaction = database.begin().await.map_err(|error| error.to_string())?;
+                if matches!(self.inner.location, DatabaseLocation::Postgres(_)) {
+                    use sea_orm::ConnectionTrait as _;
+                    transaction
+                        .execute_unprepared(
+                            "SELECT pg_advisory_xact_lock(hashtext('spiral_robotics_schema'))",
+                        )
+                        .await
+                        .map_err(|error| error.to_string())?;
+                }
                 // A database from an older schema chain is refused here, naming
                 // the migrations this build no longer has.
-                migrations::Migrator::up(&transaction, None)
-                    .await
-                    .map_err(|error| {
-                        let path = self.path().unwrap_or(Path::new(":memory:"));
+                let migration = match self.inner.location {
+                    DatabaseLocation::Sqlite(_) => {
+                        migrations::Migrator::up(&transaction, None).await
+                    }
+                    DatabaseLocation::Postgres(_) => {
+                        migrations::PostgresMigrator::up(&transaction, None).await
+                    }
+                };
+                migration.map_err(|error| match &self.inner.location {
+                    DatabaseLocation::Sqlite(Some(path)) => {
                         format!("Studio database {}: {error}", path.display())
-                    })?;
+                    }
+                    DatabaseLocation::Sqlite(None) => format!("Studio in-memory database: {error}"),
+                    DatabaseLocation::Postgres(_) => format!("Studio PostgreSQL database: {error}"),
+                })?;
                 transaction
                     .commit()
                     .await
@@ -199,14 +259,19 @@ impl StudioProject {
         &self,
         transaction: &sea_orm::DatabaseTransaction,
     ) -> Result<(), String> {
-        use sea_orm::{ConnectionTrait as _, DbBackend, Statement};
+        use sea_orm::{
+            ConnectionTrait as _, ExprTrait as _,
+            sea_query::{Alias, Expr, Query},
+        };
         for table in Self::RECORD_TABLES.into_iter().chain(["curated_views"]) {
             transaction
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    format!("DELETE FROM {table} WHERE project = ?"),
-                    [self.key().into()],
-                ))
+                .execute_raw(
+                    transaction.get_database_backend().build(
+                        Query::delete()
+                            .from_table(Alias::new(table))
+                            .and_where(Expr::col(Alias::new("project")).eq(self.key())),
+                    ),
+                )
                 .await
                 .map_err(|error| error.to_string())?;
         }
