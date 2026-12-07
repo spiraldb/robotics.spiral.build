@@ -85,11 +85,13 @@ if failure and any(failure in arg for arg in sys.argv):
         result = self.release()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.traffic_changes(), ["--to-revisions=studio-r123-1=100"])
+        self.assertIn("--no-traffic", (self.root / "calls").read_text())
 
     def test_bootstrap_uses_explicit_first_revision(self):
         result = self.release("bootstrap")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.traffic_changes(), ["--to-revisions=studio-bootstrap-aaaaaaaaaaaa=100"])
+        self.assertNotIn("--no-traffic", (self.root / "calls").read_text())
 
     def test_mutable_image_tag_is_refused(self):
         self.env["RELEASE_IMAGE"] = "registry/studio:latest"

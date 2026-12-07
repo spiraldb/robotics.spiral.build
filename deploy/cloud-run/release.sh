@@ -19,11 +19,13 @@ case "${1:-release}" in
     previous=$(gcloud run services describe "$GCP_CLOUD_RUN_SERVICE" "${scope[@]}" --format=json |
       python3 -c 'import json,sys; s=json.load(sys.stdin); r=[t["revisionName"] for t in s["status"]["traffic"] if t.get("percent")==100]; assert len(r)==1; print(r[0])')
     suffix="r${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+    traffic=(--no-traffic)
     ;;
   bootstrap)
     # Explicit first deployment only; the canonical domain must still point at the VM.
     previous=
     suffix="bootstrap-${RELEASE_SHA:0:12}"
+    traffic=()
     ;;
   *) echo 'Usage: release.sh [release|bootstrap]' >&2; exit 1 ;;
 esac
@@ -31,7 +33,7 @@ revision="$GCP_CLOUD_RUN_SERVICE-$suffix"
 
 gcloud run deploy "$GCP_CLOUD_RUN_SERVICE" "${scope[@]}" \
   --image="$RELEASE_IMAGE" --revision-suffix="${revision#"$GCP_CLOUD_RUN_SERVICE-"}" \
-  --no-traffic --tag=candidate --port=8080 \
+  ${traffic[@]+"${traffic[@]}"} --tag=candidate --port=8080 \
   --service-account="$GCP_RUNTIME_SERVICE_ACCOUNT" \
   --add-cloudsql-instances="$GCP_CLOUD_SQL_INSTANCE" \
   --update-secrets=SPIRAL_ROBOTICS_DATABASE_URL=studio-database-url:latest,OPENROUTER_API_KEY=openrouter-api-key:latest,HF_TOKEN=huggingface-token:latest,MODAL_SERVICE_TOKEN=modal-service-token:latest \
