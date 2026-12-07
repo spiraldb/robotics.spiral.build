@@ -40,17 +40,17 @@ gcloud run deploy "$GCP_CLOUD_RUN_SERVICE" "${scope[@]}" \
   --update-env-vars=SPIRAL_ROBOTICS_PUBLIC_URL=https://robotics.spiral.build \
   --update-labels="release-sha=$RELEASE_SHA" \
   --cpu=4 --memory=16Gi --min=1 --max=1 --no-cpu-throttling --timeout=3600 \
-  --startup-probe=httpGet.path=/healthz,httpGet.port=8080,periodSeconds=5,failureThreshold=24
+  --startup-probe=httpGet.path=/health,httpGet.port=8080,periodSeconds=5,failureThreshold=24
 if [[ "${1:-release}" == bootstrap ]]; then
   gcloud run services update "$GCP_CLOUD_RUN_SERVICE" "${scope[@]}" --no-invoker-iam-check
 fi
 candidate=$(gcloud run services describe "$GCP_CLOUD_RUN_SERVICE" "${scope[@]}" --format=json |
   python3 -c 'import json,sys; print(next(t["url"] for t in json.load(sys.stdin)["status"]["traffic"] if t.get("tag")=="candidate"))')
-curl --fail --silent --show-error --max-time 30 "$candidate/healthz"
+curl --fail --silent --show-error --max-time 30 "$candidate/health"
 curl --fail --silent --show-error --max-time 30 "$candidate/" --output /dev/null
 gcloud run services update-traffic "$GCP_CLOUD_RUN_SERVICE" "${scope[@]}" --to-revisions="$revision=100"
 service_url=$(gcloud run services describe "$GCP_CLOUD_RUN_SERVICE" "${scope[@]}" --format='value(status.url)')
-if ! curl --fail --silent --show-error --max-time 30 "$service_url/healthz"; then
+if ! curl --fail --silent --show-error --max-time 30 "$service_url/health"; then
   if [[ -n "$previous" ]]; then
     gcloud run services update-traffic "$GCP_CLOUD_RUN_SERVICE" "${scope[@]}" --to-revisions="$previous=100"
   fi

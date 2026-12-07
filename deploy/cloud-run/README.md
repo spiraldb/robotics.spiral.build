@@ -14,7 +14,7 @@ It never updates `latest`, and the application never polls an image registry.
 The old VM therefore does not pick up these builds before cutover.
 
 `release.sh` deploys a candidate revision with no serving traffic, checks its
-`/healthz` (including a database ping) and web root, then directs traffic to that
+`/health` (including a database ping) and web root, then directs traffic to that
 exact revision. A failed service health check restores the previous revision.
 Schema downgrades are not attempted. Changes incompatible with the serving
 revision need a separate database migration before an ordinary rollout.
@@ -71,7 +71,7 @@ The following checklist documents the setup, including the pending IAM grants.
 
 The deploy job preserves application sign-in at `https://robotics.spiral.build`.
 The Cloud Run endpoint and candidate URLs must permit unauthenticated HTTP; the
-application still requires Spiral sign-in on its API routes. `/healthz` discloses
+application still requires Spiral sign-in on its API routes. `/health` discloses
 only a status code. For the initial service, an administrator runs `bash deploy/cloud-run/release.sh bootstrap`
 with the four GCP variables above, `GCP_PROJECT=spiraldb-robotics`,
 `GCP_REGION=us-east4`, `GCP_CLOUD_RUN_SERVICE=spiral-robotics-studio`,
@@ -153,7 +153,7 @@ After verifying the public Cloud Run URL and its sign-in response, apply the rou
 npx wrangler deploy --config deploy/cloudflare/wrangler.jsonc
 ```
 
-Verify `/healthz`, the web page, and sign-in at the canonical hostname. Only then
+Verify `/health`, the web page, and sign-in at the canonical hostname. Only then
 stop the old VM, preserving its disk. To restore routing before new writes, remove
 this Worker route and start the VM. Do not delete the DNS record while this route
 is in use.

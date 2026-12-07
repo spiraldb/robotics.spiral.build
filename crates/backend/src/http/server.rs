@@ -189,7 +189,7 @@ impl ServerStartup {
             )
             .merge(
                 axum::Router::new()
-                    .route("/healthz", axum::routing::get(Self::health))
+                    .route("/health", axum::routing::get(Self::health))
                     .with_state(studio),
             )
             .layer(tower_http::trace::TraceLayer::new_for_http());
