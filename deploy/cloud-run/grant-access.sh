@@ -24,8 +24,9 @@ gcloud projects add-iam-policy-binding "$project" \
 gcloud iam service-accounts add-iam-policy-binding "$runtime" --project="$project" \
   --member="serviceAccount:$deploy" --role=roles/iam.serviceAccountUser \
   --condition=None --quiet --format=none
+# GitHub uses immutable owner/repository IDs in this repository's OIDC subject.
 # This subject is only issued to this repository's protected gcp environment.
 # Configure that environment to admit only main before granting this binding.
 gcloud iam service-accounts add-iam-policy-binding "$deploy" --project="$project" \
-  --member='principal://iam.googleapis.com/projects/733253205867/locations/global/workloadIdentityPools/github-actions/subject/repo:spiraldb/robotics.spiral.build:environment:gcp' \
+  --member='principal://iam.googleapis.com/projects/733253205867/locations/global/workloadIdentityPools/github-actions/subject/repo:spiraldb@119983202/robotics.spiral.build@1331312903:environment:gcp' \
   --role=roles/iam.workloadIdentityUser --condition=None --quiet --format=none

@@ -57,7 +57,7 @@ The following checklist documents the setup, including the pending IAM grants.
 5. Grant the dedicated deploy service account Artifact Registry Writer on that
    repository, Cloud Run Developer in this project, and Service Account User
    on the runtime account. Grant Workload Identity User on the deploy account
-   only to `repo:spiraldb/robotics.spiral.build:environment:gcp`, through the
+   only to `repo:spiraldb@119983202/robotics.spiral.build@1331312903:environment:gcp`, through the
    existing GitHub identity pool in `pyspiral-dev`. The environment admits only
    `main`; do not broaden that rule.
 6. Create the GitHub environment `gcp`, restricted to `main`. Set:
@@ -157,3 +157,34 @@ Verify `/healthz`, the web page, and sign-in at the canonical hostname. Only the
 stop the old VM, preserving its disk. To restore routing before new writes, remove
 this Worker route and start the VM. Do not delete the DNS record while this route
 is in use.
+
+## Repair the original federation binding
+
+The first setup used GitHub's legacy subject format. This repository uses the
+immutable subject confirmed by `gh api repos/spiraldb/robotics.spiral.build/actions/oidc/customization/sub`.
+The image built successfully, but token exchange failed before image publication.
+An IAM administrator must add the corrected binding, then remove the obsolete one:
+
+```sh
+gcloud iam service-accounts add-iam-policy-binding \
+  robotics-deploy@spiraldb-robotics.iam.gserviceaccount.com \
+  --project=spiraldb-robotics \
+  --member='principal://iam.googleapis.com/projects/733253205867/locations/global/workloadIdentityPools/github-actions/subject/repo:spiraldb@119983202/robotics.spiral.build@1331312903:environment:gcp' \
+  --role=roles/iam.workloadIdentityUser --condition=None
+
+gcloud iam service-accounts remove-iam-policy-binding \
+  robotics-deploy@spiraldb-robotics.iam.gserviceaccount.com \
+  --project=spiraldb-robotics \
+  --member='principal://iam.googleapis.com/projects/733253205867/locations/global/workloadIdentityPools/github-actions/subject/repo:spiraldb/robotics.spiral.build:environment:gcp' \
+  --role=roles/iam.workloadIdentityUser --condition=None
+```
+
+Retry the bootstrap run after this change. Its initial public invocation setting
+also requires an administrator with `run.services.setIamPolicy`; the deploy
+account deliberately has only Cloud Run Developer. Once the service exists, an
+administrator can apply that one-time setting:
+
+```sh
+gcloud run services update spiral-robotics-studio \
+  --project=spiraldb-robotics --region=us-east4 --no-invoker-iam-check
+```
