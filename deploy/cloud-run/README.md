@@ -139,3 +139,21 @@ ROBOTICS_TEST_POSTGRES_URL=postgres://USER:PASSWORD@localhost:5432/EMPTY_DATABAS
 Use a new, empty test database; the test deliberately leaves its records in place.
 Frontend WASM tests remain in CI. Run `actionlint`, `python3 deploy/cloud-run/test_release.py`, and
 `bash -n deploy/cloud-run/release.sh` when changing the deploy workflow.
+
+## Canonical hostname routing
+
+`deploy/cloudflare/worker.js` forwards `robotics.spiral.build/*` to the Cloud Run
+service without buffering bodies or following redirects. Cookies, paths, query
+strings, and WebSocket upgrades pass through. The existing proxied DNS record
+stays in place; the Worker route takes precedence over the old Tunnel origin.
+
+After verifying the public Cloud Run URL and its sign-in response, apply the route:
+
+```sh
+npx wrangler deploy --config deploy/cloudflare/wrangler.jsonc
+```
+
+Verify `/healthz`, the web page, and sign-in at the canonical hostname. Only then
+stop the old VM, preserving its disk. To restore routing before new writes, remove
+this Worker route and start the VM. Do not delete the DNS record while this route
+is in use.
