@@ -3,12 +3,6 @@ name: Deploy
 # GitHub pushes each passing main build to Cloud Run. The server never polls a registry.
 on:
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Explicit first deployment or ordinary release
-        type: choice
-        options: [release, bootstrap]
-        default: release
   workflow_run:
     workflows: [CI]
     branches: [main]
@@ -114,8 +108,4 @@ jobs:
           printf 'RELEASE_IMAGE=%s@%s\n' "$IMAGE" "$digest" >> "$GITHUB_ENV"
 
       - name: Deploy and verify the Cloud Run revision
-        env:
-          RELEASE_MODE: ${{ inputs.mode || 'release' }}
-          GCP_RUNTIME_SERVICE_ACCOUNT: ${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
-          GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}
-        run: bash deploy/cloud-run/release.sh "$RELEASE_MODE"
+        run: bash deploy/cloud-run/release.sh
