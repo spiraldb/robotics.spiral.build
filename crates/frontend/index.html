@@ -5,6 +5,7 @@
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="color-scheme" content="light">
+        <meta name="referrer" content="same-origin">
         <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     </head>
     <body>
@@ -35,10 +36,32 @@
                     failed(event.message || "A required file could not be loaded. Reload this page.");
                 }, true);
                 window.addEventListener("unhandledrejection", (event) => failed(event.reason));
+                function startAnalytics() {
+                    if (location.origin !== "https://robotics.spiral.build") return;
+
+                    // Keep the list closed to new routes that might contain workspace or dataset IDs.
+                    const pages = new Set([
+                        "/", "/data", "/curation", "/training", "/rollout", "/rollout/setup",
+                        "/settings", "/settings/workspaces/new",
+                    ]);
+                    const script = document.createElement("script");
+                    script.src = "https://plausible.io/js/pa-_5fG6nNmGGxwAvYeYB6Au.js";
+                    script.onload = () => window.plausible?.init?.({
+                        outboundLinks: false,
+                        fileDownloads: false,
+                        formSubmissions: false,
+                        transformRequest({ n, d, v }) {
+                            if (n !== "pageview" || !pages.has(location.pathname)) return null;
+                            return { n, d, v, u: location.origin + location.pathname };
+                        },
+                    });
+                    document.head.append(script);
+                }
                 const mounted = new MutationObserver(() => {
                     if (root.hasChildNodes()) {
                         startup.remove();
                         mounted.disconnect();
+                        startAnalytics();
                     }
                 });
                 mounted.observe(root, { childList: true });
