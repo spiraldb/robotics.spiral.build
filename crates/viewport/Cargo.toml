@@ -3,6 +3,7 @@ name = "spiral-robotics-viewport"
 version.workspace = true
 edition.workspace = true
 description = "The studio's 3D bench: a scene of addressable, pickable entities, drawn with wgpu in the browser and off screen"
+license.workspace = true
 publish.workspace = true
 
 [lints]

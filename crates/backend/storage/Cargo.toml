@@ -3,6 +3,7 @@ name = "spiral-robotics-storage"
 version.workspace = true
 edition.workspace = true
 description = "SpiralDB storage, schemas, queries, ingestion, and project transfer"
+license.workspace = true
 publish.workspace = true
 
 [lints]

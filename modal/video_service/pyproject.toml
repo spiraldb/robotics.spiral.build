@@ -2,6 +2,7 @@
 name = "video-service"
 version = "0.1.0"
 description = "The request contract, decoding, and timing every Modal video service shares."
+license = "Apache-2.0"
 requires-python = "==3.12.*"
 # Ranges, not pins: each service resolves them against its own model's pins.
 dependencies = [

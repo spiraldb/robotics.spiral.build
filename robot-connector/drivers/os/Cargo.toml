@@ -3,6 +3,7 @@ name = "spiral-robotics-connector-os"
 version.workspace = true
 edition.workspace = true
 description = "The robot connector on an operating system (Mac, Linux, Raspberry Pi), with its device drivers"
+license.workspace = true
 publish.workspace = true
 
 [lints]
