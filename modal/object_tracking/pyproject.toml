@@ -2,6 +2,7 @@
 name = "object-tracking"
 version = "0.1.0"
 description = "SAM 3.1 object tracks for one episode's camera video, served on Modal."
+license = "Apache-2.0"
 requires-python = "==3.12.*"
 dependencies = [
     "av==19.0.0",

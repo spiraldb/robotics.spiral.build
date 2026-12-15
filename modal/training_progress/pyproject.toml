@@ -2,6 +2,7 @@
 name = "spiral-training-progress"
 version = "0.1.0"
 description = "The progress-model training job's environment: Score progress's own stack, as warp-progress locks it, plus what the job adds."
+license = "Apache-2.0"
 requires-python = "==3.12.*"
 # The job's code is `../training/src/spiral_training_runtime`, whose own environment is ACT's; this one never
 # installs LeRobot. Torch, numpy, transformers, av, fastapi, pyarrow and safetensors come at the

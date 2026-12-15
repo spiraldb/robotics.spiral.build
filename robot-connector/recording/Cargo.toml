@@ -3,6 +3,7 @@ name = "spiral-robotics-recording"
 version.workspace = true
 edition.workspace = true
 description = "Episode capture and the MCAP recording format Studio datasets ingest"
+license.workspace = true
 publish.workspace = true
 
 [lints]

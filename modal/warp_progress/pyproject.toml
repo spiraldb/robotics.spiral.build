@@ -2,6 +2,7 @@
 name = "warp-progress"
 version = "0.2.0"
 description = "WARP-RM task progress for one episode's camera video, served on Modal."
+license = "Apache-2.0"
 requires-python = "==3.12.*"
 dependencies = [
     "av==19.0.0",

@@ -238,3 +238,13 @@ filmed by simulated cameras, no hardware needed; see
 it with `--no-cameras` only when camera discovery is intentionally unavailable. Settings may switch the SpiralDB
 project only while training is stopped. Project preferences live in Studio's
 SQLite database.
+
+## License
+
+Copyright 2026 Spiral
+
+Spiral licenses the source code in this repository under the [Apache License 2.0](LICENSE).
+Bundled third-party components retain their own licenses, including
+[WARP-RM](modal/training/src/spiral_training_runtime/warp_rm_upstream/LICENSE),
+[the SO-101 model](robot-connector/src/simulation/so101/LICENSE) and
+[the Geist fonts](crates/ui/assets/fonts/OFL.txt).

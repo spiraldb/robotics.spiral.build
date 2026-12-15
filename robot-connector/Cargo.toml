@@ -3,6 +3,7 @@ name = "spiral-robotics-connector"
 version.workspace = true
 edition.workspace = true
 description = "HTTP endpoint that runs next to robot arms: hardware, recording, and policy rollout"
+license.workspace = true
 publish.workspace = true
 
 [lints]

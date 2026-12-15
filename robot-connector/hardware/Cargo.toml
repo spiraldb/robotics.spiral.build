@@ -3,6 +3,7 @@ name = "spiral-robotics-hardware"
 version.workspace = true
 edition.workspace = true
 description = "Fixed-rate motor control, calibration, and the Feetech protocol for Spiral Robotics"
+license.workspace = true
 publish.workspace = true
 
 [lints]

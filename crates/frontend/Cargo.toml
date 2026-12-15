@@ -3,6 +3,7 @@ name = "spiral-robotics-frontend"
 version.workspace = true
 edition.workspace = true
 description = "Browser interface for Spiral Robotics Studio"
+license.workspace = true
 publish.workspace = true
 
 [lints]
