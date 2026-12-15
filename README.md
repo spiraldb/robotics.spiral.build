@@ -23,6 +23,11 @@ it only through Studio, which relays the browser's requests and serves the
 live data the connector posts. The connector uploads each finished episode to
 Studio, and the browser stores it in its dataset.
 
+Only the hosted Studio at `https://robotics.spiral.build` loads [Plausible](https://plausible.io/data-policy)
+to measure page views and engagement. It reports fixed screen paths without query strings,
+fragments, referrers or workspace data. Local and self-hosted copies do not load the tracker.
+[Spiral privacy policy](https://spiraldb.com/privacy)
+
 Studio stores its control-plane state in persistent backend-local SQLite
 (SeaORM and versioned migrations). SpiralDB stores datasets and model artifacts.
 Settings can transfer project data and local Studio state as one `.spiral-project`
