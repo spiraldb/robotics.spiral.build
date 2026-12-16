@@ -3,12 +3,6 @@ name: Deploy
 # GitHub pushes each passing main build to Cloud Run. The server never polls a registry.
 on:
   workflow_dispatch:
-    inputs:
-      mode:
-        description: Explicit first deployment or ordinary release
-        type: choice
-        options: [release, bootstrap]
-        default: release
   workflow_run:
     workflows: [CI]
     branches: [main]
@@ -22,10 +16,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: us-east4-docker.pkg.dev/spiraldb-robotics/robotics/studio
-  GCP_PROJECT: spiraldb-robotics
+  IMAGE: us-east4-docker.pkg.dev/spiral-build/robotics/studio
+  GCP_PROJECT: spiral-build
   GCP_REGION: us-east4
-  GCP_CLOUD_RUN_SERVICE: spiral-robotics-studio
+  GCP_CLOUD_RUN_SERVICE: robotics
 
 jobs:
   deploy:
@@ -97,7 +91,7 @@ jobs:
         with:
           token_format: access_token
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          service_account: robotics-deploy@spiral-build.iam.gserviceaccount.com
 
       - uses: google-github-actions/setup-gcloud@v3
 
@@ -114,8 +108,4 @@ jobs:
           printf 'RELEASE_IMAGE=%s@%s\n' "$IMAGE" "$digest" >> "$GITHUB_ENV"
 
       - name: Deploy and verify the Cloud Run revision
-        env:
-          RELEASE_MODE: ${{ inputs.mode || 'release' }}
-          GCP_RUNTIME_SERVICE_ACCOUNT: ${{ vars.GCP_RUNTIME_SERVICE_ACCOUNT }}
-          GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}
-        run: bash deploy/cloud-run/release.sh "$RELEASE_MODE"
+        run: bash deploy/cloud-run/release.sh

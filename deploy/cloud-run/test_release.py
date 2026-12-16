@@ -32,7 +32,9 @@ args = sys.argv[1:]
 with (root / "calls").open("a") as output:
     output.write(json.dumps(args) + "\\n")
 if args[:3] == ["run", "services", "describe"]:
-    if "--format=value(status.url)" in args:
+    if "--format=value(status.latestCreatedRevisionName)" in args:
+        print("studio-generated-revision")
+    elif "--format=value(status.url)" in args:
         print("https://service.test")
     else:
         print(json.dumps({"status": {"traffic": [
@@ -54,9 +56,9 @@ if failure and any(failure in arg for arg in sys.argv):
         file.write_text(f"#!{sys.executable}\n{body}")
         file.chmod(0o755)
 
-    def release(self, mode="release"):
+    def release(self, *arguments):
         return subprocess.run(
-            ["bash", str(Path(__file__).with_name("release.sh")), mode],
+            ["bash", str(Path(__file__).with_name("release.sh")), *arguments],
             env=self.env, capture_output=True, text=True, check=False,
         )
 
@@ -77,21 +79,32 @@ if failure and any(failure in arg for arg in sys.argv):
         self.env["FAIL_PROBE"] = "service.test"
         self.assertNotEqual(self.release().returncode, 0)
         self.assertEqual(self.traffic_changes(), [
-            "--to-revisions=studio-r123-1=100",
+            "--to-revisions=studio-generated-revision=100",
             "--to-revisions=studio-old=100",
         ])
 
     def test_success_promotes_exact_revision(self):
         result = self.release()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.traffic_changes(), ["--to-revisions=studio-r123-1=100"])
+        self.assertEqual(self.traffic_changes(), ["--to-revisions=studio-generated-revision=100"])
         self.assertIn("--no-traffic", (self.root / "calls").read_text())
 
-    def test_bootstrap_uses_explicit_first_revision(self):
-        result = self.release("bootstrap")
+    def test_bootstrap_is_refused(self):
+        self.assertNotEqual(self.release("bootstrap").returncode, 0)
+        self.assertFalse((self.root / "calls").exists())
+
+    def test_release_preserves_terraform_owned_configuration(self):
+        result = self.release()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.traffic_changes(), ["--to-revisions=studio-bootstrap-aaaaaaaaaaaa=100"])
-        self.assertNotIn("--no-traffic", (self.root / "calls").read_text())
+        calls = [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
+        updates = [call for call in calls if call[:3] == ["run", "services", "update"]]
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(updates[0][4:], [
+            "--project=test-project", "--region=us-east4", "--quiet",
+            "--image=" + self.env["RELEASE_IMAGE"], "--no-traffic",
+            "--update-labels=release-sha=" + self.env["RELEASE_SHA"],
+        ])
+        self.assertTrue(any("--set-tags=candidate=studio-generated-revision" in call for call in calls))
 
     def test_mutable_image_tag_is_refused(self):
         self.env["RELEASE_IMAGE"] = "registry/studio:latest"
