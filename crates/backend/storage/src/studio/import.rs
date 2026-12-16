@@ -90,9 +90,11 @@ impl DatabaseImport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::WorkspaceStore;
     use crate::curations::CurationPersistence;
     use crate::studio::transfer::StudioSnapshot;
     use sea_orm::{ColumnTrait, QueryFilter};
+    use spiral_robotics_common::workspace::Workspace;
 
     #[tokio::test]
     #[ignore = "requires an empty PostgreSQL database in ROBOTICS_TEST_POSTGRES_URL"]
@@ -105,12 +107,22 @@ mod tests {
         let database = source.connection().await.unwrap();
         database.execute_unprepared(r#"
             INSERT INTO workspaces VALUES ('https://api.spiraldb.dev', 'source', 'Source', 1);
+            INSERT INTO workspaces VALUES ('https://api.spiraldb.dev', 'other', 'Other', 1);
+            INSERT INTO workspaces VALUES ('https://api.spiraldb.dev', 'later', 'Later', 2);
             INSERT INTO sessions VALUES ('browser', 'access-secret', 'refresh-secret', 'source');
             INSERT INTO robot_connector_tokens VALUES ('https://api.spiraldb.dev', 'source', zeroblob(32));
             INSERT INTO staged_episodes VALUES ('https://api.spiraldb.dev', 'source', 'dataset', 'episode', 3, 3);
             INSERT INTO staged_episode_parts VALUES ('https://api.spiraldb.dev', 'source', 'dataset', 'episode', 0, X'010203');
         "#).await.unwrap();
-        let project = source.project_at("https://api.spiraldb.dev", "source");
+        let endpoint = "https://api.spiraldb.dev";
+        assert_eq!(
+            WorkspaceStore::new(source.clone(), endpoint)
+                .all()
+                .await
+                .unwrap()[0],
+            Workspace::new("source", "Source")
+        );
+        let project = source.project_at(endpoint, "source");
         let document =
             spiral_robotics_common::curation::CurationDocument::new("curation", "Saved", 1, "{}");
         assert!(
@@ -147,6 +159,15 @@ mod tests {
         // Close the source before importing the offline file, including its WAL.
         database.clone().close().await.unwrap();
         target.import_sqlite(source_path.clone()).await.unwrap();
+        let workspaces = WorkspaceStore::new(target.clone(), endpoint);
+        assert_eq!(
+            workspaces.all().await.unwrap(),
+            [
+                Workspace::new("other", "Other"),
+                Workspace::new("source", "Source"),
+                Workspace::new("later", "Later"),
+            ]
+        );
         let db = target.connection().await.unwrap();
         assert_eq!(
             sessions::Entity::find_by_id("browser")

@@ -3,7 +3,7 @@
 //! records stay keyed by its project, so naming one moves nothing.
 
 use sea_orm::{
-    ColumnTrait as _, EntityTrait as _, QueryFilter as _, QueryOrder as _, Set,
+    ColumnTrait as _, DbBackend, EntityTrait as _, QueryFilter as _, QueryOrder as _, Set,
     TransactionTrait as _,
 };
 use spiral_robotics_common::workspace::Workspace;
@@ -28,14 +28,17 @@ impl WorkspaceStore {
 
     /// Every workspace, oldest first.
     pub async fn all(&self) -> Result<Vec<Workspace>, String> {
-        let rows = table::Entity::find()
+        let db = self.studio.connection().await?;
+        let query = table::Entity::find()
             .filter(table::Column::Endpoint.eq(&self.endpoint))
-            .order_by_asc(table::Column::CreatedMs)
-            // Workspaces made in the same millisecond, in the order they were made.
-            .order_by_asc(sea_orm::sea_query::Expr::cust("rowid"))
-            .all(self.studio.connection().await?)
-            .await
-            .map_err(|error| error.to_string())?;
+            .order_by_asc(table::Column::CreatedMs);
+        // Preserve SQLite insertion order for ties. PostgreSQL has no implicit rowid.
+        let query = if db.get_database_backend() == DbBackend::Sqlite {
+            query.order_by_asc(sea_orm::sea_query::Expr::cust("rowid"))
+        } else {
+            query.order_by_asc(table::Column::ProjectId)
+        };
+        let rows = query.all(db).await.map_err(|error| error.to_string())?;
         Ok(rows.into_iter().map(Workspace::from).collect())
     }
 
