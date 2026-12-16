@@ -4,12 +4,13 @@ Infrastructure is owned by Terraform in `spiraldb/infra`:
 
 - `robotics-cloud-run.tf`: existing Cloud Run, Cloud SQL, database/user, registry,
   service accounts, database secret metadata, runtime/deploy IAM, and public invocation.
-- `cloudflare/`: the proxy and the `robotics.spiral.build/*` route.
+- `robotics-lb.tf`: the global Google HTTPS load balancer and serverless NEG for
+  `robotics.spiral.build`.
 - `docs/robotics-cloud-run.md`: adoption, CI bootstrap, and ordered cutover.
 
 Changes to infrastructure go through that repository's plan/apply workflow.
-Do not create resources, change runtime flags, grant IAM, or deploy a routing
-Worker from this application repository. Secret payloads stay in Secret Manager.
+Do not create resources, change runtime flags, or grant IAM from
+this application repository. Secret payloads stay in Secret Manager.
 
 A passing push CI run on `main` triggers `.github/workflows/deploy.yml` through
 the main-only `gcp` environment. It publishes an immutable image digest and calls
@@ -26,8 +27,8 @@ variables are no longer used by deployment.
 
 The approved cutover starts with an empty PostgreSQL database. The existing
 SQLite database remains on the VM and is not imported. The hostname stays on the
-VM until Terraform's infrastructure apply, a successful image release, and the
-Cloudflare Terraform cutover have completed. Users sign in again afterward.
+VM until the first healthy release and the DNS switch to the reserved load
+balancer IP. CI probes the candidate and serving revisions directly via `run.app`. Users sign in again afterward.
 
 Validate release changes with `python3 deploy/cloud-run/test_release.py`,
 `bash -n deploy/cloud-run/release.sh`, and `actionlint`. Native and WASM tests
