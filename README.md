@@ -113,7 +113,7 @@ The Cargo profile's `debug = 0` does not disable DX's separate bundling option.
 
 ### Hosted
 
-The hosted deployment targets Cloud Run in `spiraldb-robotics`. After CI passes
+The hosted deployment targets Cloud Run in `spiral-build`. After CI passes
 on `main`, `.github/workflows/deploy.yml` builds the Nix `hosted-image`, publishes
 its immutable digest, checks a candidate revision, and switches traffic. The
 server never polls for newer images. Hosted Studio state uses Cloud SQL

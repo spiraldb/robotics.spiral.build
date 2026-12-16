@@ -16,10 +16,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: us-east4-docker.pkg.dev/spiraldb-robotics/robotics/studio
-  GCP_PROJECT: spiraldb-robotics
+  IMAGE: us-east4-docker.pkg.dev/spiral-build/robotics/studio
+  GCP_PROJECT: spiral-build
   GCP_REGION: us-east4
-  GCP_CLOUD_RUN_SERVICE: spiral-robotics-studio
+  GCP_CLOUD_RUN_SERVICE: robotics
 
 jobs:
   deploy:
@@ -91,7 +91,7 @@ jobs:
         with:
           token_format: access_token
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          service_account: robotics-deploy@spiral-build.iam.gserviceaccount.com
 
       - uses: google-github-actions/setup-gcloud@v3
 
