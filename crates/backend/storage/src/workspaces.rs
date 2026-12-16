@@ -31,8 +31,7 @@ impl WorkspaceStore {
         let rows = table::Entity::find()
             .filter(table::Column::Endpoint.eq(&self.endpoint))
             .order_by_asc(table::Column::CreatedMs)
-            // Workspaces made in the same millisecond, in the order they were made.
-            .order_by_asc(sea_orm::sea_query::Expr::cust("rowid"))
+            .order_by_asc(table::Column::ProjectId)
             .all(self.studio.connection().await?)
             .await
             .map_err(|error| error.to_string())?;

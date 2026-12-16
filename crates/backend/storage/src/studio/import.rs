@@ -90,9 +90,11 @@ impl DatabaseImport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::WorkspaceStore;
     use crate::curations::CurationPersistence;
     use crate::studio::transfer::StudioSnapshot;
     use sea_orm::{ColumnTrait, QueryFilter};
+    use spiral_robotics_common::workspace::Workspace;
 
     #[tokio::test]
     #[ignore = "requires an empty PostgreSQL database in ROBOTICS_TEST_POSTGRES_URL"]
@@ -105,6 +107,8 @@ mod tests {
         let database = source.connection().await.unwrap();
         database.execute_unprepared(r#"
             INSERT INTO workspaces VALUES ('https://api.spiraldb.dev', 'source', 'Source', 1);
+            INSERT INTO workspaces VALUES ('https://api.spiraldb.dev', 'other', 'Other', 1);
+            INSERT INTO workspaces VALUES ('https://api.spiraldb.dev', 'later', 'Later', 2);
             INSERT INTO sessions VALUES ('browser', 'access-secret', 'refresh-secret', 'source');
             INSERT INTO robot_connector_tokens VALUES ('https://api.spiraldb.dev', 'source', zeroblob(32));
             INSERT INTO staged_episodes VALUES ('https://api.spiraldb.dev', 'source', 'dataset', 'episode', 3, 3);
@@ -147,6 +151,15 @@ mod tests {
         // Close the source before importing the offline file, including its WAL.
         database.clone().close().await.unwrap();
         target.import_sqlite(source_path.clone()).await.unwrap();
+        let workspaces = WorkspaceStore::new(target.clone(), "https://api.spiraldb.dev");
+        assert_eq!(
+            workspaces.all().await.unwrap(),
+            [
+                Workspace::new("other", "Other"),
+                Workspace::new("source", "Source"),
+                Workspace::new("later", "Later"),
+            ]
+        );
         let db = target.connection().await.unwrap();
         assert_eq!(
             sessions::Entity::find_by_id("browser")
